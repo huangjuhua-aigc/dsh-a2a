@@ -1,6 +1,6 @@
 {
   "name": "dsh-a2a-server",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Inbound A2A (Agent2Agent) protocol server for DeepSeek Harness: publish an Agent Card and let any A2A-compliant peer submit tasks to a harness agent",
   "keywords": [
     "dsh",
@@ -38,6 +38,8 @@
     "docs/public-visitors.md",
     "docs/public-visitors.en.md",
     "docs/calendar.md",
+    "docs/file-delivery.md",
+    "docs/file-delivery.en.md",
     "CHANGELOG.md",
     "CHANGELOG.zh-CN.md"
   ],

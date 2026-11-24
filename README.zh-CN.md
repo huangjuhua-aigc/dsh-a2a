@@ -1,5 +1,7 @@
 <h1 align="center">dsh-a2a-server</h1>
 
+Microsandbox 文件交付：[`present` 与本地／中继受控下载](docs/file-delivery.md)。公共副本按版本共用文件内容，私有磁盘继续按访客隔离。
+
 <p align="center">
   <strong>为 DeepSeek Harness 提供入站 A2A 协议服务。</strong><br>
   发布 Agent Card，接收任何合规 peer 提交的任务。<br>

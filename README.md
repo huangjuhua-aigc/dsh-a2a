@@ -1,5 +1,7 @@
 <h1 align="center">dsh-a2a-server</h1>
 
+File delivery in Microsandbox mode: [`present` and authenticated local/Relay downloads](docs/file-delivery.en.md). Shared public snapshots deduplicate file bytes across visitors; private disks stay isolated.
+
 <p align="center">
   <strong>Inbound A2A protocol server for DeepSeek Harness.</strong><br>
   Publish an Agent Card, accept tasks from any compliant peer.<br>

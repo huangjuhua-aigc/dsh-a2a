@@ -61,7 +61,7 @@ export async function waitForLease(file: string, timeoutMs = 1_200_000): Promise
 }
 
 /** Copy bytes, never host links. A private projection is the only public bind. */
-export async function copySafeTree(source: string, destination: string, options: { maxBytes?: number; maxEntries?: number; excludeNames?: readonly string[]; allowFileHardLinks?: boolean } = {}): Promise<string> {
+export async function copySafeTree(source: string, destination: string | undefined, options: { maxBytes?: number; maxEntries?: number; excludeNames?: readonly string[]; allowFileHardLinks?: boolean } = {}): Promise<string> {
   const excluded = new Set(options.excludeNames?.map(name => name.toLowerCase()))
   const root = await realpath(source)
   if ((await lstat(source)).isSymbolicLink()) throw new Error('Data root must not be a link')
@@ -75,16 +75,16 @@ export async function copySafeTree(source: string, destination: string, options:
     if (stat.isSymbolicLink() || stat.dev !== device || stat.isFile() && !validLinkCount(stat.nlink) || !contains(root, await realpath(path))) throw new Error('Links and nested mounts are not allowed in sandbox data')
     return stat
   }
-  async function visit(from: string, to: string): Promise<void> {
+  async function visit(from: string, to: string | undefined): Promise<void> {
     if (++entries > (options.maxEntries ?? 100_000)) throw new Error('Sandbox data exceeds 100000 entries')
     const before = await verify(from)
     digest.update(JSON.stringify([relative(root, from), before.isDirectory() ? 'dir' : before.size]))
     if (before.isDirectory()) {
-      await mkdir(to, { recursive: true, mode: 0o700 })
+      if (to !== undefined) await mkdir(to, { recursive: true, mode: 0o700 })
       const names: string[] = []
       for await (const entry of await opendir(from)) { names.push(entry.name); if (names.length > (options.maxEntries ?? 100_000)) throw new Error('Too many sandbox data entries') }
       for (const name of names.sort()) {
-        if (!excluded.has(name.toLowerCase())) await visit(join(from, name), join(to, name))
+        if (!excluded.has(name.toLowerCase())) await visit(join(from, name), to === undefined ? undefined : join(to, name))
       }
     } else if (before.isFile()) {
       bytes += before.size
@@ -94,7 +94,7 @@ export async function copySafeTree(source: string, destination: string, options:
         const opened = await input.stat()
         if (opened.ino !== before.ino || opened.dev !== before.dev || !validLinkCount(opened.nlink) || !opened.isFile()) throw new Error('Data changed during open')
         await verify(from)
-        const output = await open(to, 'wx', 0o600)
+        const output = to === undefined ? undefined : await open(to, 'wx', 0o600)
         try {
           const buffer = Buffer.alloc(64 * 1024)
           let offset = 0
@@ -102,9 +102,9 @@ export async function copySafeTree(source: string, destination: string, options:
             const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, before.size - offset), offset)
             if (!bytesRead) throw new Error('Data changed during copy')
             digest.update(buffer.subarray(0, bytesRead))
-            await output.writeFile(buffer.subarray(0, bytesRead)); offset += bytesRead
+            await output?.writeFile(buffer.subarray(0, bytesRead)); offset += bytesRead
           }
-        } finally { await output.close() }
+        } finally { await output?.close() }
         const after = await verify(from), final = await input.stat()
         if (after.ino !== opened.ino || after.dev !== opened.dev || after.size !== before.size || after.mtimeMs !== before.mtimeMs
           || final.size !== before.size || final.mtimeMs !== before.mtimeMs || !validLinkCount(final.nlink)) throw new Error('Data changed during copy; retry')

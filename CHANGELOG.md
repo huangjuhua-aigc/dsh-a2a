@@ -1,10 +1,17 @@
-#- Verified real Google Calendar booking and privacy boundaries, plus 256 plugin tests, 16 calendar core tests and 10 native Microsandbox tests. See the [Google live test report](docs/test-report-google-calendar-live.md).
-
- Changelog
+# Changelog
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.0 (2026-11-24)
+
+- Add visitor-scoped `present` in Microsandbox mode. Deliver immutable snapshots of public or the visitor's own files through authenticated GET/HEAD/Range downloads, with per-visitor grants, SHA-256 verification, retention and storage limits. Relay and Connector forward bytes without cloud file storage; the updated calling skill downloads to an exclusive local path. See [file delivery](docs/file-delivery.en.md).
+- Share public snapshot bytes across visitors through managed read-only views. Copy owner source files independently, keep private hard links forbidden, retain each visitor's private disk, and collect unused snapshot versions.
+- Cover native VM isolation, private disk persistence, file delivery through DSH/Relay/Connector/CLI, cross-visitor denials and two-instance PostgreSQL/Redis forwarding. Models in these automated tests are deterministic adapters, not external model services.
+- Upgrade Relay and Connector for downloads; old clients retain chat compatibility. Uploads and general-purpose visitor write/execute tools are not enabled by this release.
+
 ## 0.5.0 (2026-11-17)
+
+- Verified real Google Calendar booking and privacy boundaries, plus 256 plugin tests, 16 calendar core tests and 10 native Microsandbox tests. See the [Google live test report](docs/test-report-google-calendar-live.md).
 
 - Accept Feishu's successful empty free/busy response when the optional list is omitted; malformed responses still block booking. Verified booking, conflict checks and visitor isolation against a real Feishu calendar. See the [live test report](docs/test-report-calendar-live.md).
 

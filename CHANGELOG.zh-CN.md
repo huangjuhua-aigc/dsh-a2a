@@ -1,10 +1,17 @@
-#- 完成真实 Google Calendar 预约与隐私边界验收，以及 256 项插件测试、16 项日历核心测试和 10 项原生 Microsandbox 测试，详见 [Google 实测报告](docs/test-report-google-calendar-live.md)。
-
- 更新日志
+# 更新日志
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.0（2026-11-24）
+
+- Microsandbox 模式新增按访客隔离的 `present` 工具，交付公共资料或访客自己的文件快照。下载需原访客凭据，支持 GET/HEAD/Range、SHA-256 校验、独立授权、保留期限和存储上限；Relay/Connector 只转发，不在云端保存文件。新版调用技能可下载到不覆盖已有文件的本机路径，详见[文件交付](docs/file-delivery.md)。
+- 公共快照按内容共用，通过受控只读目录视图提供给各访客；与主人原始文件独立，私有文件继续禁止硬链接。保留访客私有磁盘并回收无引用的旧公共版本。
+- 测试覆盖真实 VM 隔离、私有磁盘持久化、DSH/Relay/Connector/CLI 文件交付、跨访客拒绝访问，以及 PostgreSQL/Redis 双实例转发。自动化测试中的模型为确定性适配器，并非外部模型服务。
+- 文件下载需要更新 Relay 和 Connector；旧客户端仍可聊天。本版不开放访客上传及通用写入、执行工具。
+
 ## 0.5.0（2026-11-17）
+
+- 完成真实 Google Calendar 预约与隐私边界验收，以及 256 项插件测试、16 项日历核心测试和 10 项原生 Microsandbox 测试，详见 [Google 实测报告](docs/test-report-google-calendar-live.md)。
 
 - 兼容飞书在无忙碌日程时省略列表的成功响应；不完整或失败的响应仍禁止预约。已用真实飞书日历验证预约、冲突检查和访客隔离，详见[实测报告](docs/test-report-calendar-live.md)。
 

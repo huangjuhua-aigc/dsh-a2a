@@ -1,6 +1,6 @@
 # Per-visitor sandboxes (0.4.0)
 
-Portal defaults to local Microsandbox 0.7.11 microVMs. DSH remains the trusted orchestrator for authentication, model requests and conversation storage. Only read_file is exposed to visitors today; Python, shell and write tools are not automatically enabled. Real Python tests verify private read/write capability for future tool integrations.
+Portal defaults to local Microsandbox 0.7.11 microVMs. DSH handles authentication, model requests and conversation storage. File tools expose read_file and present; Python, shell and write tools are not automatically enabled. Real Python tests verify private CRUD for future integrations. Separately authorized calendar tools execute in the trusted backend.
 
 ## Automatic preparation
 
@@ -21,11 +21,11 @@ Portal installs dsh-a2a-server@^0.4.0 from npm. For local development, build the
 | Other visitors | Not mounted | Separate disks |
 | Sessions, protocol state, credentials | Not mounted | Trusted backend storage |
 
-Public data includes .hop/handoff.md. Before each tool call it is validated and copied; changes stop that visitor VM before replacing its public projection, then restart with the same private disk. Trees are capped at 512 MiB and 100000 entries, so large datasets increase tool latency. Microsandbox public projections exclude entries named node_modules at any depth, case-insensitively, including dependency links. Their contents are never traversed; the original project's dependencies are neither moved nor deleted.
+Public data includes .hop/handoff.md. Each call validates content; only new versions are copied to .microsandbox/.public/. Visitors of the same root/version share file bytes through read-only views rather than full per-visitor copies. Changes stop the affected VM before switching its view, preserving its private disk. Trees remain capped at 512 MiB and 100000 entries; validation still reads data and may be expensive for large trees. Entries named node_modules are excluded at any depth, including dependency links; original dependencies are untouched.
 
-Regular public source files may have hard links: each is copied by content into a new independent file without preserving the link relationship. Their contents are treated as public data. The completed projection is strictly checked for links before mounting, so changing or deleting a copy cannot change its source. Symlinks/junctions inside the data tree, special files and nested filesystems remain rejected. An owner-selected root alias is pinned to its canonical location at startup; redirecting it later is rejected. Private workspace imports and Docker raw mounts retain the strict policy, including rejection of hard links.
+Regular public source hardlinks are copied into files independent of the originals. Only the host-managed snapshot pool and its read-only views share hardlinks, with identity and content validation before mounting. Guest writes, deletion and creation in public data are denied. Public symlinks/junctions, special files and nested mounts remain rejected. Root aliases are pinned at startup. Private imports and Docker raw mounts continue to reject hardlinks and symlinks.
 
-Portal stores VM mappings at ~/.a2a/workspaces/<agent>/.microsandbox/<peer>/record.json and read-only public projections beside them. Existing <peer>/ files are imported on first boot and retained as migration sources. New /work files persist in the virtual disk; they are **not synchronized back to the old host folder**. A generated-file download/export interface has not been added.
+Portal stores VM mappings at ~/.a2a/workspaces/<agent>/.microsandbox/<peer>/record.json and read-only public views beside them. Existing <peer>/ files are imported on first boot and retained as migration sources. New /work files persist in the virtual disk; they are **not synchronized back to the old host folder**. [present and authenticated downloads](file-delivery.en.md) export immutable snapshots to separate backend storage.
 
 The SDK, native state and VM disks live under ~/.a2a/sandbox-runtime, overridable with A2A_SANDBOX_HOME before startup. Back up both the private mapping directory and runtime state. Do not delete either or run destroy/remove on user VMs; those actions delete disks. Removing a peer credential does not automatically delete its files.
 

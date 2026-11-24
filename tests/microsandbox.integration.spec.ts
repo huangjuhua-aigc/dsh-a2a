@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile, realpath, symlink, link, rm, lstat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, realpath, symlink, link, rm, lstat, rename, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, afterAll, describe, expect, it } from 'vitest'
@@ -9,7 +9,7 @@ import { MicrosandboxDriver, microsandboxReadTool, type MicrosandboxVM } from '.
 import { VisitorSandboxes } from '../src/sandbox-lifecycle.ts'
 import { prepareMicrosandbox, loadMicrosandbox, type PreparedRuntime } from '../src/microsandbox-runtime.ts'
 import { visitorReadTool } from '../src/visitor-read.ts'
-import { removeOwned } from '../src/sandbox-files.ts'
+import { removeOwned, copySafeTree } from '../src/sandbox-files.ts'
 import { compose } from '../example/compose.ts'
 import { ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { ipc } from './ipc.ts'
@@ -62,10 +62,10 @@ describe.skipIf(process.env['A2A_MICROSANDBOX_TEST'] !== '1')('real Microsandbox
 assert os.getuid()==1000
 p=pathlib.Path('/source/info.txt')
 denied=0
-for fn in [lambda:p.write_text('BAD'),lambda:p.open('a'),lambda:p.unlink(),lambda:p.rename('/source/moved.txt'),lambda:pathlib.Path('/source/new.txt').write_text('BAD')]:
+for fn in [lambda:p.write_text('BAD'),lambda:p.open('a'),lambda:p.unlink(),lambda:p.rename('/source/moved.txt'),lambda:pathlib.Path('/source/new.txt').write_text('BAD'),lambda:pathlib.Path('/source/newdir').mkdir(),lambda:pathlib.Path('/source/build').rmdir(),lambda:os.link('/source/info.txt','/work/link-public.txt')]:
  try: fn()
  except OSError: denied+=1
-assert denied==5,denied
+assert denied==8,denied
 assert not pathlib.Path('/work/../${peer==='alice'?'bob':'alice'}/seed.txt').exists()
 assert not pathlib.Path('/backend/chat.txt').exists()
 assert not pathlib.Path('/source/build/node_modules').exists()
@@ -78,7 +78,7 @@ with socket.socket() as s:
  try:s.connect(('1.1.1.1',443));raise AssertionError('network allowed')
  except OSError:pass
 print(json.dumps({'privateCrud':True,'publicMutationsDenied':denied}))`, [], signal())
-        expect(JSON.parse(output)).toMatchObject({privateCrud:true,publicMutationsDenied:5})
+        expect(JSON.parse(output)).toMatchObject({privateCrud:true,publicMutationsDenied:8})
       }, signal())
       expect(await tool.execute({root:'workspace',path:'persist.txt'},context())).toMatchObject({content:`${peer} retained`})
       for (const path of ['../bob/seed.txt','/backend/chat.txt','C:\\Users\\someone\\secret.txt']) await expect(tool.execute({path},context())).rejects.toThrow()
@@ -86,6 +86,10 @@ print(json.dumps({'privateCrud':True,'publicMutationsDenied':denied}))`, [], sig
     expect(await readFile(join(base,'public/info.txt'),'utf8')).toBe('PUBLIC\n公开资料')
     expect(await readFile(join(base,'backend/chat.txt'),'utf8')).toBe('BACKEND_SECRET')
     expect(manager.snapshot().map(s=>s.peer).sort()).toEqual(['alice','bob'])
+    const a = await lstat(join(base, 'private/.microsandbox/alice/public/info.txt'))
+    const b = await lstat(join(base, 'private/.microsandbox/bob/public/info.txt'))
+    expect(a.ino).toBe(b.ino); expect(a.nlink).toBe(3) // one pool object, two read-only views
+    expect(a.ino).not.toBe((await lstat(join(base, 'public/info.txt'))).ino)
   }, 120_000)
 
   it('pauses at 30s, resumes, stops at 10min, and preserves files through manager restart', async () => {
@@ -104,7 +108,36 @@ print(json.dumps({'privateCrud':True,'publicMutationsDenied':denied}))`, [], sig
     await writeFile(join(base,'public/info.txt'),'UPDATED_PUBLIC')
     expect(await (await reader('alice')).execute({path:'info.txt'},context())).toMatchObject({content:'UPDATED_PUBLIC'})
     expect(await (await reader('alice')).execute({root:'workspace',path:'persist.txt'},context())).toMatchObject({content:'alice retained'})
+    expect(await (await reader('bob')).execute({path:'info.txt'},context())).toMatchObject({content:'UPDATED_PUBLIC'})
+    expect(await readdir(join(base,'private/.microsandbox/.public'))).toHaveLength(1)
   },60_000)
+
+  it('migrates a legacy per-visitor copy without replacing or losing the private disk',async()=>{
+    await manager.close()
+    const parent=join(base,'private/.microsandbox/alice'), publicPath=join(parent,'public'), next=join(parent,'legacy')
+    await copySafeTree(publicPath,next,{allowFileHardLinks:true})
+    await removeOwned(parent,publicPath);await rename(next,publicPath)
+    const record=JSON.parse(await readFile(join(parent,'record.json'),'utf8'))
+    const oldConfig=record.configHash;delete record.publicSnapshot
+    await writeFile(join(parent,'record.json'),JSON.stringify(record))
+    manager=new VisitorSandboxes(await MicrosandboxDriver.create(isolation,{prepared:runtime}),{autoTick:false,now:()=>time})
+    expect(await(await reader('alice')).execute({root:'workspace',path:'persist.txt'},context())).toMatchObject({content:'alice retained'})
+    const migrated=JSON.parse(await readFile(join(parent,'record.json'),'utf8'))
+    expect(migrated.configHash).toBe(oldConfig);expect(migrated.publicSnapshot).toMatch(/^[a-f0-9]{64}-[a-f0-9]{64}$/)
+    expect((await lstat(join(parent,'public/info.txt'))).ino).toBe((await lstat(join(base,'private/.microsandbox/bob/public/info.txt'))).ino)
+  },60000)
+
+  it('presents public bytes but rejects guest symlinks, private hardlinks and paths outside the two roots',async()=>{
+    await manager.run('alice',async vm=>{
+      await vm.python("import os\nos.symlink('/work/persist.txt','/work/symlink.txt')\nos.link('/work/persist.txt','/work/hardlink.txt')",[],signal())
+      const collect=async(path:string)=>{const chunks=[];for await(const chunk of vm.file(path,256000,signal()))chunks.push(chunk);return Buffer.concat(chunks)}
+      try{
+        expect((await collect('/source/info.txt')).toString()).toBe('UPDATED_PUBLIC')
+        for(const path of ['/work/symlink.txt','/work/hardlink.txt','/work/../bob/seed.txt','/etc/passwd','/source/../work/persist.txt','C:\\secret.txt','/source'])await expect(collect(path)).rejects.toThrow()
+      }finally{await vm.python("import os\nos.unlink('/work/symlink.txt')\nos.unlink('/work/hardlink.txt')",[],signal())}
+      expect((await collect('/work/persist.txt')).toString()).toBe('alice retained')
+    },signal())
+  },60000)
 
   it('copies public hardlinks into independent read-only guest files without changing the host originals', async () => {
     const original = join(base, 'owner-public.txt'), alias = join(base, 'public/alias.txt'), sibling = join(base, 'public/alias-2.txt')
@@ -114,7 +147,7 @@ print(json.dumps({'privateCrud':True,'publicMutationsDenied':denied}))`, [], sig
       expect(await tool.execute({path:'alias.txt'},context())).toMatchObject({content:'HARDLINK_PUBLIC_CONTENT'})
       const projection = join(base, 'private/.microsandbox/alice/public')
       const a = await lstat(join(projection, 'alias.txt')), b = await lstat(join(projection, 'alias-2.txt'))
-      expect(a.nlink).toBe(1); expect(b.nlink).toBe(1); expect(a.ino).not.toBe(b.ino)
+      expect(a.nlink).toBe(2); expect(b.nlink).toBe(2); expect(a.ino).not.toBe(b.ino)
       expect(a.ino).not.toBe((await lstat(original)).ino)
       await manager.run('alice', async vm => {
         const output = await vm.python(`import pathlib,shutil,json
@@ -205,7 +238,7 @@ print(json.dumps({'denied':denied,'privateCopyIndependent':True}))`, [], signal(
       expect(JSON.stringify(body.result.task.artifacts)).toContain('Verified persistent private file')
       expect(calls).toBe(2)
       const agent = app.ctx.agents.list().find(a=>a.session.id===body.result.task.contextId)!
-      expect(app.ctx.tools.schemas(agent).map(t=>t.name)).toEqual(['read_file'])
+      expect(app.ctx.tools.schemas(agent).map(t=>t.name).sort()).toEqual(['present','read_file'])
     } finally {
       await app?.stop()
       if (oldHome === undefined) delete process.env['A2A_SANDBOX_HOME']; else process.env['A2A_SANDBOX_HOME'] = oldHome

@@ -42,6 +42,7 @@ export interface CardInput {
   /** Whether the RPC endpoint requires a bearer credential (it always does). */
   authRequired: boolean
   publicVisitors?: boolean
+  fileDelivery?: boolean
 }
 
 /** The single skill advertised when a deployment declares none. */
@@ -76,7 +77,7 @@ export function buildAgentCard(input: CardInput): A2AAgentCard {
         description: 'Send a message normally. A 401 PUBLIC_VISITOR_AUTH_REQUIRED challenge confirms it was not accepted; call talk2myagent/RegisterPublicVisitor on this RPC endpoint, save the issued token, then send the original message. Five messages per visitor identity.' }] } : {}),
     },
     defaultInputModes: ['text/plain'],
-    defaultOutputModes: ['text/plain'],
+    defaultOutputModes: input.fileDelivery ? ['text/plain', 'application/octet-stream', 'image/png', 'image/jpeg', 'video/mp4', 'application/pdf'] : ['text/plain'],
     skills,
     ...input.provider === undefined ? {} : { provider: input.provider },
   }

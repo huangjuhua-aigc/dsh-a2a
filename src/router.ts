@@ -51,6 +51,7 @@ import { constantTimeEqual, filterInbound, redactOutbound, type PeerIdentity, ty
 import type { TaskSlot, TaskSettlement } from './tasks.ts'
 import { REGISTER_PUBLIC_VISITOR, PUBLIC_VISITOR_STATUS, publicVisitorError, type PublicVisitors } from './public-visitors.ts'
 import { VisitorAdmissionError, type LiveVisitor } from './live-visitors.ts'
+import type { PresentedFiles } from './present-files.ts'
 
 /** Largest request body accepted, before parsing. */
 const MAX_BODY_BYTES = 1_000_000
@@ -60,6 +61,7 @@ const DEFAULT_PAGE_SIZE = 50
 
 /** Everything the router needs from the plugin body. */
 export interface RouterDeps {
+  presentedFiles?: PresentedFiles
   identifyLiveVisitor?: (token: string | undefined) => LiveVisitor | undefined
   addLiveVisitor?: (input: unknown) => Promise<{ name: string; applied: true }>
   publicVisitors?: PublicVisitors
@@ -159,6 +161,7 @@ interface StreamChannel {
 
 /** The router surface the plugin body wires into routes and teardown. */
 export interface Router {
+  serveFiles: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   serveCard: (req: IncomingMessage, res: ServerResponse) => void
   serveRpc: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   serveOwnerRpc: (req: IncomingMessage, res: ServerResponse) => Promise<void>
@@ -941,7 +944,30 @@ export function createRouter(deps: RouterDeps): Router {
     streams.clear()
   }
 
-  return { serveCard, serveRpc, serveOwnerRpc: (req, res) => serveRpc(req, res, true), serveAdmin, closeStreams }
+  const serveFiles = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    try {
+      deps.assertOpen()
+      const token = typeof req.headers.authorization === 'string' ? /^Bearer\s+(.+)$/i.exec(req.headers.authorization.trim())?.[1] : undefined
+      const owner = await deps.resolveOwnerSecret?.()
+      if (!token || owner && constantTimeEqual(token, owner)) { sendAuthFailure(res, 401, 'unauthorized'); return }
+      const live = deps.identifyLiveVisitor?.(token)
+      const peer = live?.name ?? deps.identify(token, await deps.resolvePeerSecrets()) ?? deps.publicVisitors?.identify(token)
+      if (!peer) { sendAuthFailure(res, 401, 'unauthorized'); return }
+      const isPublic = deps.publicVisitors?.owns(peer) === true
+      if (isPublic ? !deps.publicVisitors!.enabled() : live ? !live.trusted : config.trustedPeers !== undefined && !config.trustedPeers.includes(peer)) {
+        sendAuthFailure(res, 403, 'access disabled'); return
+      }
+      if (!deps.rateLimiter.allow(peer)) { sendAuthFailure(res, 429, 'rate limit exceeded'); return }
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const id = path.startsWith(`${config.basePath}/files/`) ? path.slice(`${config.basePath}/files/`.length) : ''
+      if (!deps.presentedFiles) { sendJson(res, 404, { error:'File not found' }); return }
+      await deps.presentedFiles.serve(peer, id, req, res)
+    } catch {
+      if (!res.headersSent && !res.destroyed) sendJson(res, 503, { error:'File delivery unavailable' })
+      else if (!res.destroyed) res.destroy()
+    }
+  }
+  return { serveCard, serveRpc, serveFiles, serveOwnerRpc: (req, res) => serveRpc(req, res, true), serveAdmin, closeStreams }
 }
 
 /**

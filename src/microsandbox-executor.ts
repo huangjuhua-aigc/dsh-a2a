@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, rename } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, realpath, rename, link } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Sandbox, SandboxConfig } from 'microsandbox'
@@ -10,7 +10,7 @@ import { VisitorSandboxes, type SandboxDriver, type SandboxVM } from './sandbox-
 import { loadMicrosandbox, MICROSANDBOX_IMAGE, prepareMicrosandbox, type MicrosandboxModule, type PreparedRuntime, type RuntimeOptions } from './microsandbox-runtime.ts'
 
 type Isolation = Awaited<ReturnType<typeof prepareIsolation>>
-type PeerRecord = { schema: 1; name: string; configHash?: string; publicHash?: string; imported?: boolean }
+type PeerRecord = { schema: 1; name: string; configHash?: string; publicHash?: string; publicSnapshot?: string; imported?: boolean }
 const hash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
 function configHash(config: SandboxConfig): string {
   // Resolved manifest is populated on first boot, not part of the requested bindings.
@@ -29,6 +29,32 @@ export class MicrosandboxVM implements SandboxVM {
     await this.sandbox.resume() // idempotent; a paused VM must resume before stop
     try { await this.sandbox.stopWithTimeout(10_000) }
     catch { await this.sandbox.killWithTimeout(10_000) }
+  }
+  /** Bounded binary stream, read under the visitor's unprivileged guest identity. */
+  async *file(path: string, limit: number, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+    signal.throwIfAborted()
+    const script = await readFile(fileURLToPath(new URL('./present-worker.py', import.meta.url)), 'utf8')
+    const exec = await this.sandbox.execStreamWith('python3', b => b.args(['-I', '-c', script, path, String(limit)]).user('1000:1000').timeout(120_000))
+    const abort = () => { void exec.kill().catch(() => {}) }
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    let size = 0, code: number | undefined
+    try {
+      for await (const event of exec) {
+        signal.throwIfAborted()
+        if (event.kind === 'exited') code = event.code
+        if (event.kind === 'stdout') {
+          size += event.data.length
+          if (size > limit) throw new Error('Presented file exceeds size limit')
+          yield event.data
+        }
+      }
+      signal.throwIfAborted()
+      if (code !== 0) throw new Error('Cannot present this file: missing, changed, oversized, or outside the allowed regular files')
+    } finally {
+      signal.removeEventListener('abort', abort)
+      if (code === undefined) { await exec.kill().catch(() => {}); await exec.wait().catch(() => {}) }
+    }
   }
   /** Trusted host dispatch only. No model-controlled runtime flags or host paths. */
   async python(code: string, args: string[], signal: AbortSignal, root = false): Promise<string> {
@@ -66,6 +92,8 @@ export class MicrosandboxVM implements SandboxVM {
 }
 
 export class MicrosandboxDriver implements SandboxDriver<MicrosandboxVM> {
+  private staging: Promise<unknown> = Promise.resolve()
+  private readonly pins = new Map<string, number>()
   private constructor(private readonly isolation: Isolation, private readonly sdk: MicrosandboxModule,
     private readonly control: string, private readonly namespace: string, private readonly release: () => Promise<void>) {}
   static async create(isolation: Isolation, options: RuntimeOptions & { prepared?: PreparedRuntime } = {}): Promise<MicrosandboxDriver> {
@@ -119,37 +147,116 @@ export class MicrosandboxDriver implements SandboxDriver<MicrosandboxVM> {
     }
   }
   async stage(peer: string): Promise<undefined | { commit(): Promise<void>; discard(): Promise<void> }> {
+    const result = this.staging.then(() => this.stageShared(peer))
+    this.staging = result.catch(() => {})
+    return result
+  }
+  private async stageShared(peer: string): Promise<undefined | { commit(): Promise<void>; discard(): Promise<void> }> {
     await this.isolation.verifyContainer(peer)
     const p = this.paths(peer)
     await mkdir(p.base, { recursive: true, mode: 0o700 })
     if (await realpath(p.base) !== p.base) throw new Error('Sandbox data directory changed')
-    const temporary = join(p.base, `public-next-${randomUUID()}`)
+    const pool = join(this.control, '.public')
+    await mkdir(pool, { recursive: true, mode: 0o700 })
+    if (await realpath(pool) !== pool) throw new Error('Shared snapshot directory changed')
+    const source = this.isolation.publicSourceFor(peer)
+    // Hash without copying: a second visitor or unchanged tool call writes no duplicate data.
+    const digest = await copySafeTree(source, undefined, PUBLIC_PROJECTION_SOURCE_OPTIONS)
+    const key = `${hash(source)}-${digest}`
+    const snapshot = join(pool, key)
+    const temporary = join(pool, `next-${randomUUID()}`)
     try {
-      const digest = await copySafeTree(this.isolation.publicSourceFor(peer), temporary, PUBLIC_PROJECTION_SOURCE_OPTIONS)
-      // Never pass the relaxed source policy to the directory that the VM mounts.
-      await verifyMountTree(temporary)
+      if (!await lstat(snapshot).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })) {
+        const copied = await copySafeTree(source, temporary, PUBLIC_PROJECTION_SOURCE_OPTIONS)
+        if (copied !== digest) throw new Error('Public data changed while preparing snapshot; retry')
+        await verifyMountTree(temporary)
+        await rename(temporary, snapshot)
+      }
+      await verifyMountTree(snapshot, { allowFileHardLinks: true })
+      if (await copySafeTree(snapshot, undefined, { allowFileHardLinks: true }) !== digest) throw new Error('Shared snapshot was modified outside the sandbox')
       const current = await this.record(peer)
-      if (current.publicHash === digest) {
-        await verifyMountTree(p.public)
-        await removeOwned(p.base, temporary)
+      if (current.publicSnapshot === key) {
+        await this.verifyPublic(peer, current)
         return undefined
       }
+      this.pins.set(key, (this.pins.get(key) ?? 0) + 1)
+      let released = false
       return {
         commit: async () => {
+          // The lifecycle manager stops this visitor before switching its binding.
+          // Keep the same bind path/configuration so existing /work disks survive upgrades.
+          // The VM rejects directory links. Regular directories contain hardlinks only
+          // to our independent pool bytes, never links to the owner's source files.
+          const next = join(p.base, `public-next-${randomUUID()}`)
           const backup = join(p.base, `public-old-${randomUUID()}`)
-          let moved = false
-          try { await rename(p.public, backup); moved = true } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-          try { await rename(temporary, p.public) }
-          catch (error) { if (moved) await rename(backup, p.public); throw error }
-          await atomicJson(p.record, { ...await this.record(peer), publicHash: digest })
+          let moved = false, installed = false
+          try {
+            await this.linkPublic(snapshot, next)
+            try { await rename(p.public, backup); moved = true } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+            await rename(next, p.public); installed = true
+            await atomicJson(p.record, { ...await this.record(peer), publicHash: digest, publicSnapshot: key })
+          } catch (error) {
+            if (installed) await removeOwned(p.base, p.public)
+            if (moved) await rename(backup, p.public)
+            throw error
+          } finally { await removeOwned(p.base, next) }
           if (moved) await removeOwned(p.base, backup)
         },
-        discard: () => removeOwned(p.base, temporary),
+        discard: async () => {
+          if (released) return
+          released = true
+          const remaining = (this.pins.get(key) ?? 1) - 1
+          if (remaining) this.pins.set(key, remaining)
+          else this.pins.delete(key)
+          // Serialize GC with creation; pending stages pin snapshots until committed.
+          const cleanup = this.staging.then(() => this.collectPublic())
+          this.staging = cleanup.catch(() => {})
+          await cleanup
+        },
       }
-    } catch (error) { await removeOwned(p.base, temporary); throw error }
+    } finally { await removeOwned(pool, temporary) }
+  }
+  private async verifyPublic(peer: string, record: PeerRecord): Promise<void> {
+    const p = this.paths(peer)
+    if (!record.publicSnapshot) { await verifyMountTree(p.public); return }
+    if (!/^[a-f0-9]{64}-[a-f0-9]{64}$/.test(record.publicSnapshot)) throw new Error('Invalid shared snapshot identity')
+    const expected = join(this.control, '.public', record.publicSnapshot)
+    if (await realpath(expected) !== expected || await realpath(p.public) !== p.public) throw new Error('Public snapshot directory was redirected')
+    await verifyMountTree(expected, { allowFileHardLinks: true })
+    await verifyMountTree(p.public, { allowFileHardLinks: true })
+    await this.linkPublic(expected, p.public, true)
+  }
+  private async linkPublic(source: string, destination: string, verify = false): Promise<void> {
+    if (!verify) await mkdir(destination, { mode: 0o700 })
+    const entries = await readdir(source, { withFileTypes: true })
+    if (verify && entries.length !== (await readdir(destination)).length) throw new Error('Public snapshot contents changed')
+    for (const entry of entries) {
+      const from = join(source, entry.name), to = join(destination, entry.name)
+      if (entry.isDirectory()) await this.linkPublic(from, to, verify)
+      else if (entry.isFile()) {
+        if (!verify) await link(from, to)
+        else {
+          const a = await lstat(from), b = await lstat(to)
+          if (!b.isFile() || a.ino !== b.ino || a.dev !== b.dev) throw new Error('Public snapshot file changed')
+        }
+      } else throw new Error('Unexpected shared snapshot entry')
+    }
+  }
+  private async collectPublic(): Promise<void> {
+    const used = new Set([...this.pins].filter(([, count]) => count > 0).map(([key]) => key))
+    for (const entry of await readdir(this.control, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(entry.name)) continue
+      const record = await this.record(entry.name)
+      if (record.publicSnapshot) used.add(record.publicSnapshot)
+    }
+    const pool = join(this.control, '.public')
+    for (const name of await readdir(pool)) {
+      if (/^[a-f0-9]{64}-[a-f0-9]{64}$/.test(name) && !used.has(name)) await removeOwned(pool, join(pool, name))
+    }
   }
   async start(peer: string): Promise<MicrosandboxVM> {
     const p = this.paths(peer), record = await this.record(peer)
+    await this.verifyPublic(peer, record)
     const image = await this.sdk.Image.inspect(MICROSANDBOX_IMAGE)
     if (!image.config) throw new Error('Missing pinned sandbox image configuration')
     const imageEnv = Object.fromEntries(image.config.env.map(entry => { const split=entry.indexOf('='); return [entry.slice(0,split),entry.slice(split+1)] }))

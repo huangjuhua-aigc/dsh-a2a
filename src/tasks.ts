@@ -49,6 +49,8 @@ export interface TaskSlot {
   onSettled: (listener: (settlement: TaskSettlement) => void) => () => void
   forcedState?: A2ATaskState
   modelCalls?: number
+  presentCount?: number
+  fileArtifacts?: A2AArtifact[]
 }
 
 /**

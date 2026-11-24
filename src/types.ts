@@ -15,9 +15,11 @@
  */
 
 import type { A2ATaskId, A2ATaskState } from './protocol/index.ts'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
+    'deliverables/presented': { turn: number; callId: ToolCallId; files: { path: string; description?: string }[] }
     /**
      * One A2A task lifecycle edge. Log-only: no surface operation, absent from
      * model history, retained by the append-only log across compaction.

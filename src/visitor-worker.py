@@ -45,14 +45,14 @@ def read_request(args):
         truncated = truncated or len(entries) > offset - 1 + limit
         kind = 'directory'
     else:
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        if not stat.S_ISREG(before.st_mode) or (root_name == 'workspace' and before.st_nlink != 1):
             raise ValueError('Only regular files without hard links can be read')
         if before.st_size > 2 * 1024 * 1024:
             raise ValueError('File exceeds the 2 MiB read limit')
         fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as stream:
             opened = os.fstat(stream.fileno())
-            if (opened.st_dev, opened.st_ino, opened.st_nlink) != (before.st_dev, before.st_ino, 1):
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino) or (root_name == 'workspace' and opened.st_nlink != 1):
                 raise ValueError('File changed during open')
             data = stream.read(2 * 1024 * 1024 + 1)
         if len(data) > 2 * 1024 * 1024:
