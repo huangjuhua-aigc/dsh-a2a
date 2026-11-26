@@ -10,7 +10,7 @@ Portal 默认使用 Microsandbox 0.7.11，本机运行微型虚拟机。DSH 后�
 
 Windows 未启用“Windows 虚拟机监控程序平台”时，需要用户启用系统功能并重启。Linux 需要 /dev/kvm 访问权限。管理员权限、BIOS 设置和系统重启无法静默代办。准备失败会显示原因，重试复用已下载内容，绝不退回宿主机执行工具。
 
-Portal 使用 npm 插件 `dsh-a2a-server@^0.4.0`。仅在测试本地源码时：
+Portal 使用 npm 插件 `dsh-a2a-server@^0.6.1`。仅在测试本地源码时：
 
 ```powershell
 # D:\code\dsh-a2a

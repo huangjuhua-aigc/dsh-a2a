@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.1 (2026-11-26)
+
+- Update installation and upgrade instructions and the companion Portal's default Relay documentation to `https://relay.huangjuhua.cn`. The default is selected by Portal; upgrading this npm package alone does not change saved Relay settings.
+- The new Relay has an independent registration database: obtain a new address and invitation there. Explicit custom hosts and per-host device credentials remain separate. No protocol, tool permissions or sandbox behavior changes from 0.6.0.
+
 ## 0.6.0 (2026-11-24)
 
 - Add visitor-scoped `present` in Microsandbox mode. Deliver immutable snapshots of public or the visitor's own files through authenticated GET/HEAD/Range downloads, with per-visitor grants, SHA-256 verification, retention and storage limits. Relay and Connector forward bytes without cloud file storage; the updated calling skill downloads to an exclusive local path. See [file delivery](docs/file-delivery.en.md).

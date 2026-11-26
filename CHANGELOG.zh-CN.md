@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.1（2026-11-26）
+
+- 更新安装、升级说明及配套 Portal 的默认中继文档，默认入口改为 `https://relay.huangjuhua.cn`。默认地址由 Portal 选择，仅升级 npm 插件不会改写已保存的中继设置。
+- 新中继使用独立注册数据库，需要重新获取地址和邀请；自定义 host 和各 host 的设备凭据继续独立保存。协议、工具权限和沙箱行为与 0.6.0 保持兼容。
+
 ## 0.6.0（2026-11-24）
 
 - Microsandbox 模式新增按访客隔离的 `present` 工具，交付公共资料或访客自己的文件快照。下载需原访客凭据，支持 GET/HEAD/Range、SHA-256 校验、独立授权、保留期限和存储上限；Relay/Connector 只转发，不在云端保存文件。新版调用技能可下载到不覆盖已有文件的本机路径，详见[文件交付](docs/file-delivery.md)。

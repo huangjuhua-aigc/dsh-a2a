@@ -37,10 +37,12 @@ For a local configuration UI and cross-network access, use the companion
 See the [deployment and migration guide](https://github.com/huangjuhua-aigc/dsh-a2a/blob/main/docs/public-access-hardening.en.md)
 for visitor permissions, automatic briefings, private owner access and Tailscale.
 
+The updated Portal defaults to **https://relay.huangjuhua.cn**. This is the Relay service, not the local management UI. Explicit custom hosts and `A2A_RELAY_DEFAULT_HOST` overrides remain supported. The new Relay has an independent registration database: obtain a new address and copy a new invitation; old device credentials are not transferred. Updating this plugin alone does not update Portal.
+
 ## Install
 
 ```sh
-dsh plugin --profile web add dsh-a2a-server@0.5.0
+dsh plugin --profile web add dsh-a2a-server@0.6.1
 ```
 
 `dsh plugin` forwards to pnpm inside the profile directory and appends this
@@ -67,10 +69,10 @@ ships in `dsh-web-app` rather than `dsh-base`, so a `headless` profile needs
 `@deepseek-ai/dsh-host-webserver` mounted before this bundle serves anything.
 `dsh --profile <name> --dump-config` prints the composed rows.
 
-### Upgrading to 0.5.0
+### Upgrading to 0.6.1
 
-Version 0.5.0 requires DSH `>=0.2.1-rc.2 <0.3.0`. Stop the agent, install
-`dsh-a2a-server@0.5.0` into its existing profile, then restart it. Owner RPC and
+Version 0.6.1 requires DSH `>=0.2.1-rc.2 <0.3.0`. Stop the agent, install
+`dsh-a2a-server@0.6.1` into its existing profile, then restart it. Owner RPC and
 monitoring now use authenticated local IPC; update the companion Portal as well.
 Visitors retain chat and scoped workspace reads. An owner-authorized calendar adds only the four scoped booking tools; other tools remain denied.
 An empty `trustedPeers: []` denies all visitors. Task results persist across
@@ -79,7 +81,7 @@ restart within the configured retention window.
 The current [Talk2MyAgent Portal](https://github.com/huangjuhua-aigc/Talk2MyAgent)
 configures default-on hourly briefings with one persistent switch. The plugin
 alone does not enable automatic briefing without its `briefing` configuration.
-Portal automatically prepares Microsandbox for per-visitor isolation. Public data is copied read-only, excluding `node_modules`; private files persist on independent visitor disks. Idle VMs pause after 30 seconds and stop after 10 minutes. Existing standalone configurations keep their selected execution mode; installing the plugin alone does not enable a VM. See the [sandbox guide](docs/visitor-isolation.en.md) and [0.5.0 release notes](https://github.com/huangjuhua-aigc/dsh-a2a/blob/main/CHANGELOG.md).
+Portal automatically prepares Microsandbox for per-visitor isolation. Public data is copied read-only, excluding `node_modules`; private files persist on independent visitor disks. Idle VMs pause after 30 seconds and stop after 10 minutes. Existing standalone configurations keep their selected execution mode; installing the plugin alone does not enable a VM. See the [sandbox guide](docs/visitor-isolation.en.md) and [0.6.1 release notes](https://github.com/huangjuhua-aigc/dsh-a2a/blob/main/CHANGELOG.md).
 
 ### Public visitors (0.4.1+)
 
